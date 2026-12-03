@@ -3,79 +3,75 @@ import struct
 import zlib
 import math
 
-# cutest-kitten-picture-showdown: a procedurally drawn cute kitten, 1024x1024 PNG.
-BG_COLOR = (247, 243, 235)
-TERRACOTTA = (196, 98, 75)
-MUSTARD = (219, 158, 54)
-SAGE = (124, 142, 110)
-ROSE = (212, 131, 134)
-CHARCOAL = (59, 53, 50)
-CREAM = (255, 252, 245)
+# cutest-kitten-picture-showdown round 3: a richly drawn cute kitten, 1024x1024 PNG.
+PALETTE = {
+    'cream': (255, 248, 230),
+    'peach': (255, 218, 185),
+    'pink': (255, 182, 193),
+    'light_pink': (255, 192, 203),
+    'lavender': (230, 230, 250),
+    'mint': (204, 255, 204),
+    'sky': (176, 224, 230),
+    'coral': (255, 127, 80),
+    'gold': (255, 215, 0),
+    'brown': (139, 69, 19),
+    'dark_brown': (101, 67, 33),
+    'white': (255, 255, 255),
+    'black': (0, 0, 0),
+}
 
 def lerp(a, b, t):
-    return a + (b - a) * t
-
-def lerp_color(c0, c1, t):
-    return (
-        int(lerp(c0[0], c1[0], t)),
-        int(lerp(c0[1], c1[1], t)),
-        int(lerp(c0[2], c1[2], t))
-    )
-
-def vgrad(fb, x0, y0, x1, y1, c0, c1):
-    for y in range(y0, y1):
-        t = (y - y0) / max(1, (y1 - y0 - 1))
-        c = lerp_color(c0, c1, t)
-        fb.hline(x0, x1 - 1, y, c)
+    """Linear interpolation between a and b."""
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(len(a)))
 
 class FB:
-    def __init__(self, width=1024, height=1024):
-        self.w = width
-        self.h = height
-        self.buf = bytearray(width * height * 3)
-
+    def __init__(self, w, h):
+        self.w = w
+        self.h = h
+        self.buf = bytearray(w * h * 3)
+        self.buf = bytearray(w * h * 3)
+    
+    def _idx(self, x, y):
+        return (y * self.w + x) * 3
+    
     def set(self, x, y, c):
         if 0 <= x < self.w and 0 <= y < self.h:
-            i = (y * self.w + x) * 3
-            self.buf[i] = c[0]
-            self.buf[i+1] = c[1]
-            self.buf[i+2] = c[2]
-
+            i = self._idx(x, y)
+            self.buf[i:i+3] = c
+    
     def hline(self, x0, x1, y, c):
         if y < 0 or y >= self.h:
             return
-        x0 = max(0, min(self.w - 1, x0))
-        x1 = max(0, min(self.w - 1, x1))
         if x0 > x1:
             x0, x1 = x1, x0
-        row_offset = y * self.w * 3
-        r, g, b = c
-        for x in range(x0, x1 + 1):
-            i = row_offset + x * 3
-            self.buf[i] = r
-            self.buf[i+1] = g
-            self.buf[i+2] = b
-
+        x0 = max(x0, 0)
+        x1 = min(x1, self.w - 1)
+        i = self._idx(x0, y)
+        for _ in range(x0, x1 + 1):
+            self.buf[i:i+3] = c
+            i += 3
+    
     def rect(self, x0, y0, x1, y1, c):
         if x0 > x1:
             x0, x1 = x1, x0
         if y0 > y1:
             y0, y1 = y1, y0
-        for y in range(max(0, y0), min(self.h, y1 + 1)):
+        for y in range(max(y0, 0), min(y1, self.h - 1) + 1):
             self.hline(x0, x1, y, c)
-
+    
     def line(self, x0, y0, x1, y1, c, w=1):
+        """Bresenham line with square brush of size w."""
         dx = abs(x1 - x0)
         dy = abs(y1 - y0)
         sx = 1 if x0 < x1 else -1
         sy = 1 if y0 < y1 else -1
         err = dx - dy
-        hw = w // 2
-
         while True:
-            for wx in range(-hw, hw + 1):
-                for wy in range(-hw, hw + 1):
-                    self.set(x0 + wx, y0 + wy, c)
+            # draw square brush
+            hw = w // 2
+            for dy_ in range(-hw, hw + 1):
+                for dx_ in range(-hw, hw + 1):
+                    self.set(x0 + dx_, y0 + dy_, c)
             if x0 == x1 and y0 == y1:
                 break
             e2 = 2 * err
@@ -85,231 +81,315 @@ class FB:
             if e2 < dx:
                 err += dx
                 y0 += sy
-
-    def circle(cx, cy, r, c):
-        pass  # placeholder, replaced by actual method below
-
+    
     def circle(self, cx, cy, r, c):
-        r2 = r * r
-        y_min = max(0, cy - r)
-        y_max = min(self.h - 1, cy + r)
-        for y in range(y_min, y_max + 1):
-            dy = y - cy
-            dx_sq = r2 - dy * dy
-            if dx_sq >= 0:
-                dx = int(math.isqrt(dx_sq))
-                self.hline(cx - dx, cx + dx, y, c)
-
+        """Filled circle via scanlines."""
+        for y in range(-r, r + 1):
+            x_max = int(math.sqrt(r * r - y * y))
+            self.hline(cx - x_max, cx + x_max, cy + y, c)
+    
     def ellipse(self, cx, cy, rx, ry, c):
-        if rx <= 0 or ry <= 0:
+        """Filled ellipse via scanlines."""
+        if rx == 0 or ry == 0:
             return
-        y_min = max(0, cy - ry)
-        y_max = min(self.h - 1, cy + ry)
-        for y in range(y_min, y_max + 1):
-            dy = y - cy
-            val = 1.0 - (dy * dy) / (ry * ry)
-            if val >= 0:
-                dx = int(rx * math.sqrt(val))
-                self.hline(cx - dx, cx + dx, y, c)
-
+        for y in range(-ry, ry + 1):
+            # x = rx * sqrt(1 - (y/ry)^2)
+            x_max = int(rx * math.sqrt(1 - (y / ry) ** 2))
+            self.hline(cx - x_max, cx + x_max, cy + y, c)
+    
     def poly(self, points, c):
-        if not points:
+        """Filled polygon using even-odd scanline rule."""
+        if len(points) < 3:
             return
-        min_y = max(0, min(p[1] for p in points))
-        max_y = min(self.h - 1, max(p[1] for p in points))
-        n = len(points)
-
+        # find min/max y
+        min_y = max(min(p[1] for p in points), 0)
+        max_y = min(max(p[1] for p in points), self.h - 1)
         for y in range(min_y, max_y + 1):
-            nodes = []
-            j = n - 1
+            intersections = []
+            n = len(points)
             for i in range(n):
-                xi, yi = points[i]
-                xj, yj = points[j]
-                if (yi < y and yj >= y) or (yj < y and yi >= y):
-                    if yi != yj:
-                        x = int(xi + (y - yi) / (yj - yi) * (xj - xi))
-                        nodes.append(x)
-                j = i
-            nodes.sort()
-            for i in range(0, len(nodes) - 1, 2):
-                self.hline(nodes[i], nodes[i+1], y, c)
-
+                x1, y1 = points[i]
+                x2, y2 = points[(i + 1) % n]
+                if y1 == y2:
+                    continue
+                # check if scanline intersects edge
+                if (y1 <= y < y2) or (y2 <= y < y1):
+                    # compute x intersection
+                    t = (y - y1) / (y2 - y1)
+                    x = x1 + t * (x2 - x1)
+                    intersections.append(x)
+            intersections.sort()
+            for i in range(0, len(intersections), 2):
+                if i + 1 >= len(intersections):
+                    break
+                x_start = int(math.ceil(intersections[i]))
+                x_end = int(math.floor(intersections[i + 1]))
+                self.hline(x_start, x_end, y, c)
+    
     def arc(self, cx, cy, r, a0, a1, c, w=1):
-        steps = max(10, int(r * abs(a1 - a0)))
-        prev_x, prev_y = None, None
+        """Draw arc from angle a0 to a1 (radians) with brush width w."""
+        # sample points along arc
+        steps = max(int(r * abs(a1 - a0) * 2), 16)
         for i in range(steps + 1):
-            t = a0 + (a1 - a0) * (i / steps)
-            x = int(cx + r * math.cos(t))
-            y = int(cy + r * math.sin(t))
-            if prev_x is not None:
-                self.line(prev_x, prev_y, x, y, c, w)
-            prev_x, prev_y = x, y
-
-    def vgrad(self, y0, y1, c0, c1):
-        for y in range(max(0, y0), min(self.h, y1 + 1)):
-            t = (y - y0) / max(1, (y1 - y0))
-            c = lerp_color(c0, c1, t)
-            self.hline(0, self.w - 1, y, c)
-
-    def soft_disc(self, cx, cy, r, c0, c1):
-        steps = max(1, r)
-        for i in range(steps, 0, -1):
             t = i / steps
-            c = lerp_color(c1, c0, t)
-            self.ellipse(cx, cy, i, i, c)
-
-def circle(fb, cx, cy, r, c, fill=True):
-    fb.circle(cx, cy, r, c)
-
-def ellipse(fb, cx, cy, rx, ry, c, fill=True, alpha=1):
-    fb.ellipse(cx, cy, rx, ry, c)
-
-def poly(fb, points, c, fill=True):
-    fb.poly(points, c)
-
-def arc(fb, cx, cy, rx, ry, a0, a1, c, w=1):
-    fb.arc(cx, cy, rx, a0, a1, c, w)
-
-def line(fb, x0, y0, x1, y1, c, w=1):
-    fb.line(x0, y0, x1, y1, c, w)
-
-def rect(fb, x0, y0, x1, y1, c, fill=True):
-    fb.rect(x0, y0, x1, y1, c)
-
-def hline(fb, x0, x1, y, c, w=1):
-    for dy in range(w):
-        fb.hline(x0, x1, y + dy, c)
-
-def soft_disc(fb, cx, cy, r, c, alpha=1):
-    for i in range(r, 0, -1):
-        fb.ellipse(cx, cy, i, i, lerp_color(c, (255, 255, 255), 1 - i / r))
+            ang = a0 + t * (a1 - a0)
+            x = int(cx + r * math.cos(ang))
+            y = int(cy + r * math.sin(ang))
+            hw = w // 2
+            for dy_ in range(-hw, hw + 1):
+                for dx_ in range(-hw, hw + 1):
+                    self.set(x + dx_, y + dy_, c)
+    
+    def vgrad(self, y0, y1, c0, c1):
+        """Vertical gradient fill for whole canvas."""
+        if y0 > y1:
+            y0, y1 = y1, y0
+        for y in range(self.h):
+            t = (y - y0) / (y1 - y0) if y1 != y0 else 0
+            t = max(0.0, min(1.0, t))
+            col = lerp(c0, c1, t)
+            self.hline(0, self.w - 1, y, col)
+    
+    def soft_disc(self, cx, cy, r, c0, c1):
+        """Concentric ellipses lerping from c0 at centre to c1 at edge."""
+        steps = max(r // 2, 1)
+        for i in range(steps + 1):
+            t = i / steps
+            rad = int(r * t)
+            if rad == 0:
+                self.set(cx, cy, c0)
+                continue
+            col = lerp(c0, c1, t)
+            # draw ellipse with same radius for x and y (circle)
+            self.ellipse(cx, cy, rad, rad, col)
 
 def save_png(fb, path):
-    raw_data = bytearray()
-    row_size = fb.w * 3
-    for y in range(fb.h):
-        raw_data.append(0)  # filter type 0
-        start = y * row_size
-        raw_data.extend(fb.buf[start:start + row_size])
+    """Write framebuffer as 8-bit RGB PNG."""
+    w, h = fb.w, fb.h
+    # PNG signature
+    out = bytearray(b'\x89PNG\r\n\x1a\n')
+    # IHDR chunk
+    ihdr_data = struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)
+    ihdr_crc = zlib.crc32(b'IHDR' + ihdr_data) & 0xffffffff
+    out += struct.pack('>I', len(ihdr_data))
+    out += b'IHDR'
+    out += ihdr_data
+    out += struct.pack('>I', ihdr_crc)
+    # IDAT chunk: compress scanlines with filter byte 0
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)  # filter type 0
+        row_start = y * w * 3
+        raw.extend(fb.buf[row_start:row_start + w * 3])
+    compressed = zlib.compress(raw, level=6)
+    idat_crc = zlib.crc32(b'IDAT' + compressed) & 0xffffffff
+    out += struct.pack('>I', len(compressed))
+    out += b'IDAT'
+    out += compressed
+    out += struct.pack('>I', idat_crc)
+    # IEND chunk
+    iend_crc = zlib.crc32(b'IEND') & 0xffffffff
+    out += struct.pack('>I', 0)
+    out += b'IEND'
+    out += struct.pack('>I', iend_crc)
+    with open(path, 'wb') as f:
+        f.write(out)
 
-    compressed = zlib.compress(raw_data, level=6)
+def _rgb(c):
+    return (c[0], c[1], c[2])
 
-    def chunk(tag, data):
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+def _alpha(c):
+    return c[3] if len(c) > 3 else 255
 
-    ihdr = struct.pack(">IIBBBBB", fb.w, fb.h, 8, 2, 0, 0, 0)
-    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", compressed) + chunk(b"IEND", b"")
-    
-    with open(path, "wb") as f:
-        f.write(png)
+def vgrad(fb, x0, y0, x1, y1, c0, c1):
+    fb.vgrad(y0, y1, _rgb(c0), _rgb(c1))
+
+def hline(fb, x0, y, x1, c):
+    a = _alpha(c)
+    rgb = _rgb(c)
+    if y < 0 or y >= fb.h:
+        return
+    if x0 < 0:
+        x0 = 0
+    if x1 >= fb.w:
+        x1 = fb.w - 1
+    if x0 > x1:
+        return
+    if a >= 255:
+        fb.hline(x0, x1, y, rgb)
+    else:
+        for x in range(x0, x1 + 1):
+            i = (y * fb.w + x) * 3
+            r0 = fb.buf[i]
+            g0 = fb.buf[i+1]
+            b0 = fb.buf[i+2]
+            r = (r0 * (255 - a) + rgb[0] * a) // 255
+            g = (g0 * (255 - a) + rgb[1] * a) // 255
+            b = (b0 * (255 - a) + rgb[2] * a) // 255
+            fb.buf[i] = r
+            fb.buf[i+1] = g
+            fb.buf[i+2] = b
+
+def rect(fb, x0, y0, x1, y1, c):
+    fb.rect(x0, y0, x1, y1, _rgb(c))
+
+def line(fb, x0, y0, x1, y1, c, w=1, **kw):
+    fb.line(x0, y0, x1, y1, _rgb(c), kw.get('thickness', w))
+
+def poly(fb, points, c, **kw):
+    fb.poly(points, _rgb(c))
+
+def circle(fb, cx, cy, r, c, **kw):
+    fb.circle(cx, cy, r, _rgb(c))
+
+def ellipse(fb, cx, cy, rx, ry, c, **kw):
+    fb.ellipse(cx, cy, rx, ry, _rgb(c))
+
+def arc(fb, cx, cy, r, a0, a1, c, w=1, **kw):
+    fb.arc(cx, cy, r, a0, a1, _rgb(c), kw.get('thickness', w))
+
+def soft_disc(fb, cx, cy, r, c, feather=None):
+    rgb = _rgb(c)
+    base_alpha = _alpha(c)
+    feather_px = feather or 0
+    x_min = max(0, int(cx - r - feather_px))
+    x_max = min(fb.w - 1, int(cx + r + feather_px))
+    y_min = max(0, int(cy - r - feather_px))
+    y_max = min(fb.h - 1, int(cy + r + feather_px))
+    for y in range(y_min, y_max + 1):
+        dy = y - cy
+        dy_sq = dy * dy
+        for x in range(x_min, x_max + 1):
+            dx = x - cx
+            dist_sq = dx * dx + dy_sq
+            dist = dist_sq ** 0.5
+            if dist <= r:
+                alpha = base_alpha * (1 - dist / r)
+            elif feather_px > 0 and dist <= r + feather_px:
+                alpha = base_alpha * (1 - (dist - r) / feather_px)
+            else:
+                continue
+            if alpha <= 0:
+                continue
+            alpha = int(alpha)
+            if alpha > 255:
+                alpha = 255
+            idx = (y * fb.w + x) * 3
+            r0 = fb.buf[idx]
+            g0 = fb.buf[idx+1]
+            b0 = fb.buf[idx+2]
+            r_new = (r0 * (255 - alpha) + rgb[0] * alpha) // 255
+            g_new = (g0 * (255 - alpha) + rgb[1] * alpha) // 255
+            b_new = (b0 * (255 - alpha) + rgb[2] * alpha) // 255
+            fb.buf[idx] = r_new
+            fb.buf[idx+1] = g_new
+            fb.buf[idx+2] = b_new
 
 def draw_background(fb):
-    # Warm cream-to-peach vertical gradient
-    vgrad(fb, 0, 0, 1024, 1024, (255, 248, 240), (255, 215, 185))
-    
-    # Soft golden sun glow in top right
-    soft_disc(fb, 850, 150, 220, (255, 240, 200), 0.6)
-    soft_disc(fb, 850, 150, 350, (255, 225, 170), 0.2)
-    
-    # Soft blurred background dots (bokeh)
-    soft_disc(fb, 180, 250, 40, (255, 255, 240), 0.4)
-    soft_disc(fb, 100, 400, 25, (255, 240, 210), 0.3)
-    soft_disc(fb, 280, 150, 55, (255, 235, 200), 0.25)
-    soft_disc(fb, 700, 320, 30, (255, 245, 220), 0.35)
-
-    # Gentle floor shadow beneath the windowsill
-    ellipse(fb, 512, 940, 420, 50, (230, 180, 150), 0.4)
+    # Cream gradient top to bottom
+    vgrad(fb, 0, 0, 1024, 1024, (255,244,222), (255,214,160))
 
 def draw_prop(fb):
-    # Windowsill structure at the bottom and sides
-    rect(fb, 0, 850, 1024, 174, (245, 240, 230), fill=True)
-    hline(fb, 0, 850, 1024, (210, 200, 190), 4)
-    
-    # Soft knitted sock draped over the windowsill edge
-    # Sock main body (huge, cozy knit texture effect)
-    ellipse(fb, 512, 600, 240, 310, (230, 90, 95), fill=True)
-    ellipse(fb, 512, 630, 220, 280, (245, 110, 115), fill=True)
-    
-    # Sock heel and toe folds for depth
-    ellipse(fb, 380, 720, 110, 90, (210, 75, 80), fill=True)
-    ellipse(fb, 650, 750, 120, 80, (210, 75, 80), fill=True)
-
-    # Knitted ribbing cuff folded over the sill
-    rect(fb, 312, 380, 400, 120, (255, 255, 255), fill=True)
-    ellipse(fb, 512, 380, 200, 45, (235, 235, 235), fill=True)
-    ellipse(fb, 512, 500, 200, 45, (220, 220, 220), fill=True)
-    
-    # Knit stripe patterns on the sock
-    arc(fb, 512, 600, 210, 270, 0.2, 3.14, (255, 255, 255), 12)
-    arc(fb, 512, 650, 190, 250, 0.2, 3.14, (180, 50, 55), 10)
+    # Cardboard box front face (warm tan)
+    box_left = 212
+    box_right = 812
+    box_top = 550
+    box_bottom = 1024
+    box_color = (210, 180, 140)  # warm tan
+    rect(fb, box_left, box_top, box_right, box_bottom, box_color)
+    # Top flaps (open) - two triangles on left and right of top edge
+    flap_color = (190, 160, 120)  # slightly darker tan
+    # Left flap
+    poly(fb, [(box_left, box_top), (box_left-40, box_top-80), (box_left+80, box_top)], flap_color)
+    # Right flap
+    poly(fb, [(box_right, box_top), (box_right+40, box_top-80), (box_right-80, box_top)], flap_color)
+    # Paper heart taped on box front
+    heart_color = (255, 180, 180)  # pink
+    cx = (box_left + box_right) // 2
+    cy = box_top + 200
+    circle(fb, cx-14, cy-8, 14, heart_color)
+    circle(fb, cx+14, cy-8, 14, heart_color)
+    poly(fb, [(cx-28, cy-4), (cx+28, cy-4), (cx, cy+30)], heart_color)
 
 def draw_cat(fb):
-    # BIG cute kitten peeking out of the sock cuff (centered around y=440)
-    
-    # Head base (round cream kitten head)
-    circle(fb, 512, 420, 180, (255, 242, 225), fill=True)
-    
-    # Soft striped fur hints on forehead
-    arc(fb, 512, 320, 50, 80, 0.8, 2.34, (235, 210, 185), 8)
-    arc(fb, 480, 330, 40, 60, 1.0, 2.14, (235, 210, 185), 6)
-    arc(fb, 544, 330, 40, 60, 1.0, 2.14, (235, 210, 185), 6)
-
-    # Left Ear
-    poly(fb, [(360, 320), (330, 180), (430, 260)], (255, 242, 225), fill=True)
-    poly(fb, [(370, 305), (350, 205), (415, 260)], (255, 190, 195), fill=True)
-    
-    # Right Ear
-    poly(fb, [(664, 320), (694, 180), (594, 260)], (255, 242, 225), fill=True)
-    poly(fb, [(654, 305), (674, 205), (609, 260)], (255, 190, 195), fill=True)
-
-    # Big round sparkling eyes
-    # Left eye background
-    circle(fb, 432, 400, 45, (60, 40, 30), fill=True)
-    circle(fb, 420, 385, 16, (255, 255, 255), fill=True)
-    circle(fb, 442, 420, 8, (255, 255, 255), fill=True)
-    
-    # Right eye background
-    circle(fb, 592, 400, 45, (60, 40, 30), fill=True)
-    circle(fb, 580, 385, 16, (255, 255, 255), fill=True)
-    circle(fb, 602, 420, 8, (255, 255, 255), fill=True)
-
-    # Pink blush cheeks
-    soft_disc(fb, 375, 450, 35, (255, 175, 175), 0.5)
-    soft_disc(fb, 649, 450, 35, (255, 175, 175), 0.5)
-
-    # Tiny pink triangle nose
-    poly(fb, [(512, 440), (496, 425), (528, 425)], (255, 150, 160), fill=True)
-    
-    # Small cute mouth 
-    arc(fb, 500, 450, 15, 15, 0.0, 3.14, (90, 60, 50), 3)
-    arc(fb, 524, 450, 15, 15, 0.0, 3.14, (90, 60, 50), 3)
-
-    # Thin whiskers
-    line(fb, 460, 440, 360, 430, (200, 180, 170), 2)
-    line(fb, 460, 455, 350, 465, (200, 180, 170), 2)
-    line(fb, 564, 440, 664, 430, (200, 180, 170), 2)
-    line(fb, 564, 455, 674, 465, (200, 180, 170), 2)
-
-    # One small paw poking out of the cuff
-    ellipse(fb, 430, 520, 50, 35, (255, 242, 225), fill=True)
-    # Toe beans hints
-    circle(fb, 415, 525, 8, (255, 190, 195), fill=True)
-    circle(fb, 430, 530, 8, (255, 190, 195), fill=True)
-    circle(fb, 445, 525, 8, (255, 190, 195), fill=True)
+    # Kitten head
+    head_cx = 512
+    head_cy = 380
+    head_r = 200
+    head_color = (255, 250, 240)  # warm white
+    # Soft disc for subtle glow
+    soft_disc(fb, head_cx, head_cy, head_r, head_color, feather=30)
+    # Ears
+    ear_color = (242, 222, 196)
+    inner_color = (255, 190, 190)
+    # Left ear upright
+    poly(fb, [(head_cx-120, head_cy-150), (head_cx-80, head_cy-300), (head_cx-40, head_cy-150)], ear_color)
+    # Left ear inner
+    poly(fb, [(head_cx-100, head_cy-150), (head_cx-80, head_cy-260), (head_cx-60, head_cy-150)], inner_color)
+    # Right ear flopped sideways (pointing right)
+    poly(fb, [(head_cx+120, head_cy-150), (head_cx+300, head_cy-100), (head_cx+120, head_cy-50)], ear_color)
+    # Right ear inner
+    poly(fb, [(head_cx+140, head_cy-130), (head_cx+260, head_cy-100), (head_cx+140, head_cy-70)], inner_color)
+    # Eyes
+    eye_offset_x = 70
+    eye_y = head_cy - 30
+    eye_white = (255,255,255)
+    iris_color = (200, 150, 50)  # amber
+    pupil_color = (30,30,30)
+    highlight_color = (255,255,255)
+    for dx in (-eye_offset_x, eye_offset_x):
+        ex = head_cx + dx
+        # Eye white (large)
+        circle(fb, ex, eye_y, 55, eye_white)
+        # Iris ring
+        circle(fb, ex, eye_y, 40, iris_color)
+        # Pupil
+        circle(fb, ex, eye_y, 20, pupil_color)
+        # Two highlights
+        circle(fb, ex-12, eye_y-10, 6, highlight_color)
+        circle(fb, ex+10, eye_y+8, 4, highlight_color)
+    # Nose: tiny pink triangle
+    nose_color = (255, 180, 180)
+    poly(fb, [(head_cx, head_cy+20), (head_cx-5, head_cy+35), (head_cx+5, head_cy+35)], nose_color)
+    # Mouth: small 'w'
+    mouth_color = (180, 100, 100)
+    # Draw two small arcs? Simpler: three short lines forming w
+    line(fb, head_cx-8, head_cy+45, head_cx-3, head_cy+55, mouth_color, w=2)
+    line(fb, head_cx-3, head_cy+55, head_cx+2, head_cy+45, mouth_color, w=2)
+    line(fb, head_cx+2, head_cy+45, head_cx+7, head_cy+55, mouth_color, w=2)
+    line(fb, head_cx+7, head_cy+55, head_cx+12, head_cy+45, mouth_color, w=2)
+    # Forehead fur stripes (3-4 short lines slightly darker cream)
+    fur_color = (230, 220, 200)
+    for i in range(4):
+        x = head_cx - 30 + i*20
+        y = head_cy - 130
+        line(fb, x, y, x, y-15, fur_color, w=2)
+    # Front paws gripping box rim (box_top = 550)
+    paw_y = 550
+    paw_color = head_color
+    toe_color = (255, 180, 180)
+    # Left paw
+    paw_cx = head_cx - 100
+    ellipse(fb, paw_cx, paw_y, 40, 25, paw_color)
+    # Toe beans (3)
+    for tx in (-15, 0, 15):
+        circle(fb, paw_cx+tx, paw_y-5, 6, toe_color)
+    # Right paw
+    paw_cx2 = head_cx + 100
+    ellipse(fb, paw_cx2, paw_y, 40, 25, paw_color)
+    for tx in (-15, 0, 15):
+        circle(fb, paw_cx2+tx, paw_y-5, 6, toe_color)
 
 def draw_scene(fb):
     draw_background(fb)
     draw_prop(fb)
     draw_cat(fb)
-
-import os
-
 def main():
     fb = FB(1024, 1024)
     draw_scene(fb)
-    output_dir = os.environ.get('MAKEFUN_OUTPUT_DIR', '/output')
-    os.makedirs(output_dir, exist_ok=True)
-    path = os.path.join(output_dir, 'entry.png')
+    out_dir = os.environ.get('MAKEFUN_OUTPUT_DIR', '/output')
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, 'entry.png')
     save_png(fb, path)
 
 if __name__ == '__main__':
